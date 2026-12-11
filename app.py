@@ -1,92 +1,76 @@
-import time
+import datetime as dt
+
 import numpy as np
-import pandas as pd
+import requests
 import streamlit as st
-from nba_api.stats.static import players, teams
-from nba_api.stats.endpoints import playergamelog, teamgamelog
 
-TEMPORADA = "2026-27"
-N_JOGOS = 10
-DECAY = 0.9
+BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
+FUSO_BR = dt.timezone(dt.timedelta(hours=-3))
 
-st.set_page_config(page_title="Análise NBA", layout="centered")
+st.set_page_config(page_title="Jogos NBA", layout="centered")
 
 
-@st.cache_data(ttl=60 * 60 * 6, show_spinner="Buscando jogos do jogador...")
-def jogos_jogador(nome):
-    achados = players.find_players_by_full_name(nome)
-    if not achados:
-        return None
-    time.sleep(0.6)
-    log = playergamelog.PlayerGameLog(
-        player_id=achados[0]["id"], season=TEMPORADA, timeout=30
-    ).get_data_frames()[0]
-    return log.head(N_JOGOS)
+@st.cache_data(ttl=600, show_spinner=False)
+def placar(dia):
+    r = requests.get(BASE, params={"dates": dia.strftime("%Y%m%d")}, timeout=20)
+    r.raise_for_status()
+    return r.json().get("events", [])
 
 
-@st.cache_data(ttl=60 * 60 * 6, show_spinner="Buscando jogos do time...")
-def jogos_time(sigla):
-    achados = teams.find_team_by_abbreviation(sigla.upper())
-    if not achados:
-        return None
-    time.sleep(0.6)
-    log = teamgamelog.TeamGameLog(
-        team_id=achados["id"], season=TEMPORADA, timeout=30
-    ).get_data_frames()[0]
-    return log.head(N_JOGOS)
-
-
-def projecao(pontos):
-    pontos = np.array(pontos, dtype=float)
-    pesos = np.array([DECAY ** i for i in range(len(pontos))])
-    media = np.average(pontos, weights=pesos)
-    desvio = np.std(pontos, ddof=1) if len(pontos) > 1 else 0.0
-    return media, desvio
-
-
-st.title("Análise NBA")
-
-aba1, aba2 = st.tabs(["Pontuadores", "Total do jogo"])
-
-with aba1:
-    entrada = st.text_area(
-        "Jogadores (nome completo, separados por vírgula)",
-        "Luka Doncic, Nikola Jokic, Shai Gilgeous-Alexander",
-    )
-    if st.button("Gerar ranking", key="ranking"):
-        linhas = []
-        for nome in [n.strip() for n in entrada.split(",") if n.strip()]:
-            jogos = jogos_jogador(nome)
-            if jogos is None or jogos.empty:
-                st.warning(f"Sem dados para: {nome}")
+@st.cache_data(ttl=3600, show_spinner="Calculando médias dos últimos jogos...")
+def medias_recentes(dias=30, n=10):
+    hoje = dt.date.today()
+    pontos = {}
+    for i in range(1, dias + 1):  # do jogo mais recente para o mais antigo
+        for ev in placar(hoje - dt.timedelta(days=i)):
+            comp = ev["competitions"][0]
+            if not comp["status"]["type"]["completed"]:
                 continue
-            media, desvio = projecao(jogos["PTS"])
-            linhas.append({
-                "Jogador": nome,
-                "Projeção": round(media, 1),
-                "Desvio": round(desvio, 1),
-                "Faixa provável": f"{media - desvio:.0f} a {media + desvio:.0f}",
-            })
-        if linhas:
-            df = pd.DataFrame(linhas).sort_values("Projeção", ascending=False)
-            st.dataframe(df, hide_index=True, use_container_width=True)
+            for c in comp["competitors"]:
+                sigla = c["team"]["abbreviation"]
+                pontos.setdefault(sigla, []).append(float(c["score"]))
+    return {t: float(np.mean(v[:n])) for t, v in pontos.items() if v}
 
-with aba2:
-    col1, col2 = st.columns(2)
-    time_a = col1.text_input("Time A (sigla)", "LAL")
-    time_b = col2.text_input("Time B (sigla)", "BOS")
-    if st.button("Calcular total", key="total"):
-        ja, jb = jogos_time(time_a), jogos_time(time_b)
-        if ja is None or jb is None or ja.empty or jb.empty:
-            st.warning("Não encontrei dados para um dos times. Confira a sigla.")
-        else:
-            media_a, _ = projecao(ja["PTS"])
-            media_b, _ = projecao(jb["PTS"])
-            st.metric("Total projetado", f"{media_a + media_b:.1f} pts")
-            st.caption(
-                f"{time_a.upper()}: {media_a:.1f} | {time_b.upper()}: {media_b:.1f}. "
-                "Projeção simples pela média ponderada dos últimos jogos, "
-                "sem ajuste de ritmo ou defesa."
-            )
 
-st.caption("Estimativas estatísticas, não garantia de resultado.")
+def jogos(dia):
+    lista = []
+    for ev in placar(dia):
+        comp = ev["competitions"][0]
+        lado = {c["homeAway"]: c for c in comp["competitors"]}
+        casa, fora = lado["home"], lado["away"]
+        odds = comp.get("odds") or [{}]
+        hora = dt.datetime.fromisoformat(
+            ev["date"].replace("Z", "+00:00")
+        ).astimezone(FUSO_BR)
+        estado = comp["status"]["type"]["state"]
+        lista.append({
+            "hora": hora.strftime("%H:%M"),
+            "fora": fora["team"]["abbreviation"],
+            "casa": casa["team"]["abbreviation"],
+            "placar": "" if estado == "pre" else f'{fora["score"]} x {casa["score"]}',
+            "status": ev["status"]["type"]["shortDetail"],
+            "linha": odds[0].get("overUnder"),
+        })
+    return lista
+
+
+st.title("Jogos da NBA")
+st.caption("Horários em Brasília. Estimativas estatísticas, não garantia de resultado.")
+
+medias = medias_recentes()
+hoje = dt.date.today()
+dias = st.slider("Quantos dias mostrar", 1, 7, 3)
+
+for k in range(dias):
+    dia = hoje + dt.timedelta(days=k)
+    st.subheader(dia.strftime("%d/%m/%Y"))
+    partidas = jogos(dia)
+    if not partidas:
+        st.write("Sem jogos.")
+    for p in partidas:
+        st.markdown(f"**{p['fora']} @ {p['casa']}**: {p['hora']}")
+        linha = f"Linha da casa: {p['linha']}" if p["linha"] else "Linha indisponível"
+        st.caption(f"{p['status']}  {p['placar']}  |  {linha}")
+        if p["casa"] in medias and p["fora"] in medias:
+            proj = medias[p["casa"]] + medias[p["fora"]]
+            st.write(f"Projeção do total: {proj:.1f} pts")
