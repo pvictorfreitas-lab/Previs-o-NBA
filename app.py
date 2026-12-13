@@ -88,6 +88,24 @@ def projecao_ao_vivo(pts_atual, proj_pre, status_obj):
         return pts_atual + (ritmo_por_seg * relogio)
 
 
+def sugerir_lado(proj, linha, margem_minima=0.0):
+    if proj is None or linha in (None, "", "-"):
+        return "-", "-"
+    try:
+        linha_val = float(linha)
+    except (ValueError, TypeError):
+        return "-", "-"
+
+    diff = proj - linha_val
+    diff_fmt = f"{diff:+.1f}"
+
+    if abs(diff) < margem_minima or diff == 0:
+        return "Neutro", diff_fmt
+    if diff > 0:
+        return "OVER", diff_fmt
+    return "UNDER", diff_fmt
+
+
 def carregar_registro():
     if os.path.exists(REG):
         return pd.read_csv(REG, dtype=str, keep_default_na=False)
@@ -98,7 +116,7 @@ def gravar_registro(df):
     df.to_csv(REG, index=False)
 
 
-def jogos_do_dia(d, registro):
+def jogos_do_dia(d, registro, margem_minima=0.0):
     historico = jogos_finalizados(d)
     linhas = []
     mudou = False
@@ -126,6 +144,8 @@ def jogos_do_dia(d, registro):
             "Projeção Pré": f"{proj_pre:.1f}" if proj_pre is not None else "-",
             "Projeção Ao Vivo": "-",
             "Linha": str(linha) if linha else "-",
+            "Diff": "-",
+            "Sugestão": "-",
         }
 
         if estado == "pre":
@@ -141,6 +161,10 @@ def jogos_do_dia(d, registro):
                 registro = pd.concat([registro, nova], ignore_index=True)
                 mudou = True
 
+            sug, diff_fmt = sugerir_lado(proj_pre, linha, margem_minima)
+            item["Sugestão"] = sug
+            item["Diff"] = diff_fmt
+
         elif estado == "in":
             pts_fora = float(lado["away"]["score"])
             pts_casa = float(lado["home"]["score"])
@@ -150,6 +174,9 @@ def jogos_do_dia(d, registro):
             proj_live = projecao_ao_vivo(pts_atual, proj_pre, ev["status"])
             if proj_live is not None:
                 item["Projeção Ao Vivo"] = f"{proj_live:.1f}"
+                sug, diff_fmt = sugerir_lado(proj_live, linha, margem_minima)
+                item["Sugestão"] = sug
+                item["Diff"] = diff_fmt
 
         else:
             pts_fora = int(float(lado["away"]["score"]))
@@ -163,7 +190,7 @@ def jogos_do_dia(d, registro):
     return linhas, registro
 
 
-def conferir(dia, registro):
+def conferir(dia, registro, margem_minima=0.0):
     historico = jogos_finalizados(dia)
     linhas = []
     for ev in obter_placar(dia):
@@ -190,13 +217,24 @@ def conferir(dia, registro):
         if proj is None:
             continue
 
-        lado_proj = lado_real = acertou = None
+        sugestao, diff_fmt = sugerir_lado(proj, linha, margem_minima)
+        lado_real = "-"
+        acertou = "-"
+
         if linha not in (None, ""):
-            linha = float(linha)
-            if proj != linha and real != linha:
-                lado_proj = "Acima" if proj > linha else "Abaixo"
-                lado_real = "Acima" if real > linha else "Abaixo"
-                acertou = lado_proj == lado_real
+            try:
+                linha_val = float(linha)
+                if real > linha_val:
+                    lado_real = "OVER"
+                elif real < linha_val:
+                    lado_real = "UNDER"
+                else:
+                    lado_real = "Push"
+
+                if sugestao in ("OVER", "UNDER") and lado_real in ("OVER", "UNDER"):
+                    acertou = "Sim" if sugestao == lado_real else "Não"
+            except (ValueError, TypeError):
+                pass
 
         linhas.append({
             "Jogo": f"{fora} @ {casa}",
@@ -205,9 +243,10 @@ def conferir(dia, registro):
             "Real": real,
             "Erro": round(proj - real, 1),
             "Linha": linha if linha not in (None, "") else "-",
-            "Projeção disse": lado_proj or "-",
-            "Resultado": lado_real or "-",
-            "Acertou": "Sim" if acertou else ("Não" if acertou is False else "-"),
+            "Diff": diff_fmt,
+            "Sugestão": sugestao,
+            "Resultado": lado_real,
+            "Acertou": acertou,
         })
     return linhas
 
@@ -218,17 +257,26 @@ aba1, aba2 = st.tabs(["Hoje e próximos", "Conferir passados"])
 with aba1:
     col1, col2 = st.columns([3, 1])
     with col1:
-        st.caption("Horários em Brasília. Jogos em andamento recalculam a projeção em tempo real.")
+        st.caption("Horários em Brasília. Sugestões baseadas na projeção vs. linha.")
     with col2:
         if st.button("Atualizar placar"):
             placar_recente.clear()
             st.rerun()
 
+    margem_aba1 = st.slider(
+        "Margem mínima de diferença para sugerir (pts)",
+        min_value=0.0,
+        max_value=15.0,
+        value=2.0,
+        step=0.5,
+        key="margem_aba1",
+    )
+
     registro = carregar_registro()
     hoje = dt.datetime.now(FUSO_BR).date()
     for d in [hoje, hoje + dt.timedelta(days=1)]:
         st.subheader(d.strftime("%d/%m/%Y"))
-        lista, registro = jogos_do_dia(d, registro)
+        lista, registro = jogos_do_dia(d, registro, margem_minima=margem_aba1)
         if not lista:
             st.write("Sem jogos.")
         else:
@@ -239,18 +287,31 @@ with aba2:
         "Usa a projeção gravada antes do início. Quando não houver registro, "
         "a projeção é reconstruída com os jogos anteriores."
     )
+    margem_aba2 = st.slider(
+        "Margem mínima para avaliar sugestão (pts)",
+        min_value=0.0,
+        max_value=15.0,
+        value=2.0,
+        step=0.5,
+        key="margem_aba2",
+    )
     hoje = dt.datetime.now(FUSO_BR).date()
     dia = st.date_input("Dia dos jogos", hoje - dt.timedelta(days=1))
     if st.button("Conferir"):
         with st.spinner("Calculando..."):
-            linhas = conferir(dia, carregar_registro())
+            linhas = conferir(dia, carregar_registro(), margem_minima=margem_aba2)
         if not linhas:
             st.info("Nenhum jogo finalizado nesse dia.")
         else:
             df = pd.DataFrame(linhas)
             st.dataframe(df, hide_index=True, use_container_width=True)
             st.metric("Erro médio absoluto", f"{df['Erro'].abs().mean():.1f} pts")
-            com_linha = df[df["Acertou"] != "-"]
-            if len(com_linha):
-                acertos = (com_linha["Acertou"] == "Sim").sum()
-                st.metric("Acertou o lado da linha", f"{acertos} de {len(com_linha)}")
+
+            avaliados = df[df["Acertou"].isin(["Sim", "Não"])]
+            if len(avaliados):
+                acertos = (avaliados["Acertou"] == "Sim").sum()
+                taxa = (acertos / len(avaliados)) * 100
+                st.metric(
+                    "Taxa de acerto (sugestões filtradas)",
+                    f"{acertos} de {len(avaliados)} ({taxa:.1f}%)",
+        )
