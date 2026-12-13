@@ -1,3 +1,8 @@
+Esse `SyntaxError: expected ':'` na linha `if esc_c is not None and esc_f is not None` indica que algum caractere (como `:`, aspa ou parêntese) foi alterado ou cortado logo antes ou naquela linha ao colar no arquivo `app.py`.
+
+Segue o código completo com a sintaxe corrigida e toda a parte da **NBA** mantida intacta:
+
+```python
 import datetime as dt
 import os
 
@@ -524,4 +529,45 @@ def jogos_futebol_do_dia(
             item["Placar"] = f"{gols_c} x {gols_f}"
             esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_vermelho)
             esc_f, cart_f = extrair_stats_futebol(lado["away"], peso_vermelho)
-            if esc_c is not None and esc_f is not None
+            if esc_c is not None and esc_f is not None:
+                item["Esc. Atual"] = int(esc_c + esc_f)
+            if cart_c is not None and cart_f is not None:
+                item["Cart. Atual"] = int(cart_c + cart_f)
+
+        linhas.append(item)
+
+    if mudou:
+        gravar_registro_futebol(registro)
+    return linhas, registro
+
+
+def conferir_futebol(
+    liga_nome,
+    liga_slug,
+    dia,
+    registro,
+    linha_esc,
+    linha_cart,
+    margem_esc=1.0,
+    margem_cart=0.5,
+    peso_vermelho=2.0,
+):
+    eventos = obter_placar_futebol(liga_slug, dia)
+    if not eventos:
+        return []
+
+    historico = jogos_finalizados_futebol(liga_slug, dia, peso_vermelho=peso_vermelho)
+    linhas = []
+
+    for ev in eventos:
+        comp = ev["competitions"][0]
+        if not comp["status"]["type"]["completed"]:
+            continue
+        lado = {c["homeAway"]: c for c in comp["competitors"]}
+        casa = lado["home"]["team"]["abbreviation"]
+        fora = lado["away"]["team"]["abbreviation"]
+        game_id = str(ev["id"])
+
+        esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_vermelho)
+        esc_f, cart_f = extrair_stats_futebol(lado["away"], peso_vermelho)
+        if esc_c is None or esc_f is None
