@@ -1,8 +1,3 @@
-Esse `SyntaxError: expected ':'` na linha `if esc_c is not None and esc_f is not None` indica que algum caractere (como `:`, aspa ou parêntese) foi alterado ou cortado logo antes ou naquela linha ao colar no arquivo `app.py`.
-
-Segue o código completo com a sintaxe corrigida e toda a parte da **NBA** mantida intacta:
-
-```python
 import datetime as dt
 import os
 
@@ -570,4 +565,13 @@ def conferir_futebol(
 
         esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_vermelho)
         esc_f, cart_f = extrair_stats_futebol(lado["away"], peso_vermelho)
-        if esc_c is None or esc_f is None
+        if esc_c is None or esc_f is None:
+            continue
+
+        real_esc = esc_c + esc_f
+        real_cart = (cart_c or 0.0) + (cart_f or 0.0)
+
+        reg = registro[registro["game_id"] == game_id]
+        if not reg.empty and reg.iloc[0]["proj_escanteios"]:
+            proj_esc = float(reg.iloc[0]["proj_escanteios"])
+            proj_cart = float(reg.iloc[0
