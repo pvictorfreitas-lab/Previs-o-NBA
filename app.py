@@ -350,10 +350,6 @@ def jogos_finalizados_futebol(liga_slug, antes_de, dias=75, peso_vermelho=2.0):
 
 
 def estatisticas_mando_futebol(historico, sigla, mando, prefixo, n=6):
-    """
-    Calcula (media_favor, media_contra) para a equipe no mando específico ('casa' ou 'fora').
-    Se houver menos de 2 jogos no mando específico, usa fallback para todos os jogos da equipe.
-    """
     campo_casa = f"{prefixo}_casa"
     campo_fora = f"{prefixo}_fora"
 
@@ -382,11 +378,6 @@ def estatisticas_mando_futebol(historico, sigla, mando, prefixo, n=6):
 
 
 def projecao_futebol(historico, casa, fora):
-    """
-    Cruza desempenho como mandante vs. visitante (a favor e cedidos):
-    - Esperado Mandante = (Favor Mandante em casa + Cedido Visitante fora) / 2
-    - Esperado Visitante = (Favor Visitante fora + Cedido Mandante em casa) / 2
-    """
     esc_c_fav, esc_c_con = estatisticas_mando_futebol(historico, casa, "casa", "esc")
     esc_f_fav, esc_f_con = estatisticas_mando_futebol(historico, fora, "fora", "esc")
 
@@ -533,43 +524,4 @@ def jogos_futebol_do_dia(
             item["Placar"] = f"{gols_c} x {gols_f}"
             esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_vermelho)
             esc_f, cart_f = extrair_stats_futebol(lado["away"], peso_vermelho)
-            if esc_c is not None and esc_f is not None:
-                item["Esc. Atual"] = int(esc_c + esc_f)
-            if cart_c is not None and cart_f is not None:
-                item["Cart. Atual"] = int(cart_c + cart_f)
-
-        linhas.append(item)
-
-    if mudou:
-        gravar_registro_futebol(registro)
-    return linhas, registro
-
-
-def conferir_futebol(
-    liga_nome,
-    liga_slug,
-    dia,
-    registro,
-    linha_esc,
-    linha_cart,
-    margem_esc=1.0,
-    margem_cart=0.5,
-    peso_vermelho=2.0,
-):
-    eventos = obter_placar_futebol(liga_slug, dia)
-    if not eventos:
-        return []
-
-    historico = jogos_finalizados_futebol(liga_slug, dia, peso_vermelho=peso_vermelho)
-    linhas = []
-
-    for ev in eventos:
-        comp = ev["competitions"][0]
-        if not comp["status"]["type"]["completed"]:
-            continue
-        lado = {c["homeAway"]: c for c in comp["competitors"]}
-        casa = lado["home"]["team"]["abbreviation"]
-        fora = lado["away"]["team"]["abbreviation"]
-        game_id = str(ev["id"])
-
-        esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_verm
+            if esc_c is not None and esc_f is not None
