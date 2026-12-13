@@ -7,7 +7,9 @@ import requests
 import streamlit as st
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
-BASE_FUT = "https://site.api.espn.com/apis/site/v2/sports/soccer/{liga}/scoreboard"
+BASE_FUT = (
+    "https://site.api.espn.com/apis/site/v2/sports/soccer/{liga}/scoreboard"
+)
 
 LIGAS_FUTEBOL = {
     "Brasileirão Série A": "bra.1",
@@ -154,21 +156,28 @@ def jogos_do_dia(d, registro, margem_minima=0.0):
         fora = lado["away"]["team"]["abbreviation"]
         game_id = str(ev["id"])
         estado = comp["status"]["type"]["state"]
-        hora = dt.datetime.fromisoformat(
-            ev["date"].replace("Z", "+00:00")
-        ).astimezone(FUSO_BR).strftime("%H:%M")
+        hora = (
+            dt.datetime.fromisoformat(ev["date"].replace("Z", "+00:00"))
+            .astimezone(FUSO_BR)
+            .strftime("%H:%M")
+        )
         odds = comp.get("odds") or [{}]
         linha = odds[0].get("overUnder")
 
         ja = registro[registro["game_id"] == game_id]
-        proj_pre = float(ja.iloc[0]["projecao"]) if not ja.empty else projecao_para(historico, casa, fora)
+        if not ja.empty:
+            proj_pre = float(ja.iloc[0]["projecao"])
+        else:
+            proj_pre = projecao_para(historico, casa, fora)
 
         item = {
             "Jogo": f"{fora} @ {casa}",
             "Horário": hora,
             "Status": ev["status"]["type"]["shortDetail"],
             "Placar": "-",
-            "Projeção Pré": f"{proj_pre:.1f}" if proj_pre is not None else "-",
+            "Projeção Pré": (
+                f"{proj_pre:.1f}" if proj_pre is not None else "-"
+            ),
             "Projeção Ao Vivo": "-",
             "Linha": str(linha) if linha else "-",
             "Diff": "-",
@@ -183,7 +192,9 @@ def jogos_do_dia(d, registro, margem_minima=0.0):
                     "jogo": f"{fora} @ {casa}",
                     "projecao": f"{proj_pre:.1f}",
                     "linha": "" if linha is None else str(linha),
-                    "registrado_em": dt.datetime.now(FUSO_BR).strftime("%d/%m/%Y %H:%M"),
+                    "registrado_em": dt.datetime.now(FUSO_BR).strftime(
+                        "%d/%m/%Y %H:%M"
+                    ),
                 }])
                 registro = pd.concat([registro, nova], ignore_index=True)
                 mudou = True
@@ -197,7 +208,9 @@ def jogos_do_dia(d, registro, margem_minima=0.0):
             pts_casa = float(lado["home"]["score"])
             pts_atual = pts_fora + pts_casa
 
-            item["Placar"] = f"{int(pts_fora)} x {int(pts_casa)} ({int(pts_atual)})"
+            item["Placar"] = (
+                f"{int(pts_fora)} x {int(pts_casa)} ({int(pts_atual)})"
+            )
             proj_live = projecao_ao_vivo(pts_atual, proj_pre, ev["status"])
             if proj_live is not None:
                 item["Projeção Ao Vivo"] = f"{proj_live:.1f}"
@@ -208,7 +221,9 @@ def jogos_do_dia(d, registro, margem_minima=0.0):
         else:
             pts_fora = int(float(lado["away"]["score"]))
             pts_casa = int(float(lado["home"]["score"]))
-            item["Placar"] = f"{pts_fora} x {pts_casa} ({pts_fora + pts_casa})"
+            item["Placar"] = (
+                f"{pts_fora} x {pts_casa} ({pts_fora + pts_casa})"
+            )
 
         linhas.append(item)
 
@@ -258,7 +273,10 @@ def conferir(dia, registro, margem_minima=0.0):
                 else:
                     lado_real = "Push"
 
-                if sugestao in ("OVER", "UNDER") and lado_real in ("OVER", "UNDER"):
+                if sugestao in ("OVER", "UNDER") and lado_real in (
+                    "OVER",
+                    "UNDER",
+                ):
                     acertou = "Sim" if sugestao == lado_real else "Não"
             except (ValueError, TypeError):
                 pass
@@ -332,8 +350,12 @@ def jogos_finalizados_futebol(liga_slug, antes_de, dias=75, peso_vermelho=2.0):
             if not comp["status"]["type"]["completed"]:
                 continue
             lado = {c["homeAway"]: c for c in comp["competitors"]}
-            esc_casa, cart_casa = extrair_stats_futebol(lado["home"], peso_vermelho)
-            esc_fora, cart_fora = extrair_stats_futebol(lado["away"], peso_vermelho)
+            esc_casa, cart_casa = extrair_stats_futebol(
+                lado["home"], peso_vermelho
+            )
+            esc_fora, cart_fora = extrair_stats_futebol(
+                lado["away"], peso_vermelho
+            )
 
             if esc_casa is None or esc_fora is None:
                 continue
@@ -371,15 +393,23 @@ def estatisticas_mando_futebol(historico, sigla, mando, prefixo, n=6):
                 contra_mando.append(j[campo_casa])
 
     if len(favor_mando) >= 2:
-        return float(np.mean(favor_mando[-n:])), float(np.mean(contra_mando[-n:]))
+        return float(np.mean(favor_mando[-n:])), float(
+            np.mean(contra_mando[-n:])
+        )
     if len(favor_geral) >= 2:
-        return float(np.mean(favor_geral[-n:])), float(np.mean(contra_geral[-n:]))
+        return float(np.mean(favor_geral[-n:])), float(
+            np.mean(contra_geral[-n:])
+        )
     return None, None
 
 
 def projecao_futebol(historico, casa, fora):
-    esc_c_fav, esc_c_con = estatisticas_mando_futebol(historico, casa, "casa", "esc")
-    esc_f_fav, esc_f_con = estatisticas_mando_futebol(historico, fora, "fora", "esc")
+    esc_c_fav, esc_c_con = estatisticas_mando_futebol(
+        historico, casa, "casa", "esc"
+    )
+    esc_f_fav, esc_f_con = estatisticas_mando_futebol(
+        historico, fora, "fora", "esc"
+    )
 
     if None not in (esc_c_fav, esc_c_con, esc_f_fav, esc_f_con):
         esp_esc_casa = (esc_c_fav + esc_f_con) / 2.0
@@ -388,8 +418,12 @@ def projecao_futebol(historico, casa, fora):
     else:
         proj_esc = None
 
-    cart_c_fav, cart_c_con = estatisticas_mando_futebol(historico, casa, "casa", "cart")
-    cart_f_fav, cart_f_con = estatisticas_mando_futebol(historico, fora, "fora", "cart")
+    cart_c_fav, cart_c_con = estatisticas_mando_futebol(
+        historico, casa, "casa", "cart"
+    )
+    cart_f_fav, cart_f_con = estatisticas_mando_futebol(
+        historico, fora, "fora", "cart"
+    )
 
     if None not in (cart_c_fav, cart_c_con, cart_f_fav, cart_f_con):
         esp_cart_casa = (cart_c_fav + cart_f_con) / 2.0
@@ -437,7 +471,9 @@ def jogos_futebol_do_dia(
     if not eventos:
         return [], registro
 
-    historico = jogos_finalizados_futebol(liga_slug, d, peso_vermelho=peso_vermelho)
+    historico = jogos_finalizados_futebol(
+        liga_slug, d, peso_vermelho=peso_vermelho
+    )
     linhas = []
     mudou = False
 
@@ -448,14 +484,19 @@ def jogos_futebol_do_dia(
         fora = lado["away"]["team"]["abbreviation"]
         game_id = str(ev["id"])
         estado = comp["status"]["type"]["state"]
-        hora = dt.datetime.fromisoformat(
-            ev["date"].replace("Z", "+00:00")
-        ).astimezone(FUSO_BR).strftime("%H:%M")
+        hora = (
+            dt.datetime.fromisoformat(ev["date"].replace("Z", "+00:00"))
+            .astimezone(FUSO_BR)
+            .strftime("%H:%M")
+        )
 
         ja = registro[registro["game_id"] == game_id]
         if not ja.empty:
-            proj_esc = float(ja.iloc[0]["proj_escanteios"]) if ja.iloc[0]["proj_escanteios"] else None
-            proj_cart = float(ja.iloc[0]["proj_cartoes"]) if ja.iloc[0]["proj_cartoes"] else None
+            linha_reg = ja.iloc[0]
+            raw_esc = linha_reg["proj_escanteios"]
+            raw_cart = linha_reg["proj_cartoes"]
+            proj_esc = float(raw_esc) if raw_esc else None
+            proj_cart = float(raw_cart) if raw_cart else None
         else:
             proj_esc, proj_cart = projecao_futebol(historico, casa, fora)
 
@@ -466,10 +507,14 @@ def jogos_futebol_do_dia(
             "Status": ev["status"]["type"]["shortDetail"],
             "Placar": "-",
             "Esc. Atual": "-",
-            "Proj. Esc.": f"{proj_esc:.1f}" if proj_esc is not None else "-",
+            "Proj. Esc.": (
+                f"{proj_esc:.1f}" if proj_esc is not None else "-"
+            ),
             "Sug. Esc.": "-",
             "Cart. Atual": "-",
-            "Proj. Cart.": f"{proj_cart:.1f}" if proj_cart is not None else "-",
+            "Proj. Cart.": (
+                f"{proj_cart:.1f}" if proj_cart is not None else "-"
+            ),
             "Sug. Cart.": "-",
         }
 
@@ -480,9 +525,15 @@ def jogos_futebol_do_dia(
                     "liga": liga_slug,
                     "data_jogo": d.isoformat(),
                     "jogo": f"{casa} x {fora}",
-                    "proj_escanteios": f"{proj_esc:.1f}" if proj_esc is not None else "",
-                    "proj_cartoes": f"{proj_cart:.1f}" if proj_cart is not None else "",
-                    "registrado_em": dt.datetime.now(FUSO_BR).strftime("%d/%m/%Y %H:%M"),
+                    "proj_escanteios": (
+                        f"{proj_esc:.1f}" if proj_esc is not None else ""
+                    ),
+                    "proj_cartoes": (
+                        f"{proj_cart:.1f}" if proj_cart is not None else ""
+                    ),
+                    "registrado_em": dt.datetime.now(FUSO_BR).strftime(
+                        "%d/%m/%Y %H:%M"
+                    ),
                 }])
                 registro = pd.concat([registro, nova], ignore_index=True)
                 mudou = True
@@ -503,7 +554,9 @@ def jogos_futebol_do_dia(
             if esc_c is not None and esc_f is not None:
                 esc_atual = esc_c + esc_f
                 item["Esc. Atual"] = int(esc_atual)
-                live_esc = projecao_ao_vivo_futebol(esc_atual, proj_esc, ev["status"])
+                live_esc = projecao_ao_vivo_futebol(
+                    esc_atual, proj_esc, ev["status"]
+                )
                 if live_esc is not None:
                     item["Proj. Esc."] = f"{live_esc:.1f}"
                     sug_e, _ = sugerir_lado(live_esc, linha_esc, margem_esc)
@@ -512,7 +565,9 @@ def jogos_futebol_do_dia(
             if cart_c is not None and cart_f is not None:
                 cart_atual = cart_c + cart_f
                 item["Cart. Atual"] = int(cart_atual)
-                live_cart = projecao_ao_vivo_futebol(cart_atual, proj_cart, ev["status"])
+                live_cart = projecao_ao_vivo_futebol(
+                    cart_atual, proj_cart, ev["status"]
+                )
                 if live_cart is not None:
                     item["Proj. Cart."] = f"{live_cart:.1f}"
                     sug_c, _ = sugerir_lado(live_cart, linha_cart, margem_cart)
@@ -551,27 +606,9 @@ def conferir_futebol(
     if not eventos:
         return []
 
-    historico = jogos_finalizados_futebol(liga_slug, dia, peso_vermelho=peso_vermelho)
+    historico = jogos_finalizados_futebol(
+        liga_slug, dia, peso_vermelho=peso_vermelho
+    )
     linhas = []
 
-    for ev in eventos:
-        comp = ev["competitions"][0]
-        if not comp["status"]["type"]["completed"]:
-            continue
-        lado = {c["homeAway"]: c for c in comp["competitors"]}
-        casa = lado["home"]["team"]["abbreviation"]
-        fora = lado["away"]["team"]["abbreviation"]
-        game_id = str(ev["id"])
-
-        esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_vermelho)
-        esc_f, cart_f = extrair_stats_futebol(lado["away"], peso_vermelho)
-        if esc_c is None or esc_f is None:
-            continue
-
-        real_esc = esc_c + esc_f
-        real_cart = (cart_c or 0.0) + (cart_f or 0.0)
-
-        reg = registro[registro["game_id"] == game_id]
-        if not reg.empty and reg.iloc[0]["proj_escanteios"]:
-            proj_esc = float(reg.iloc[0]["proj_escanteios"])
-            proj_cart = float(reg.iloc[0
+    for ev in even
