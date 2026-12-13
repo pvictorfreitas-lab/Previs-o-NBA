@@ -124,6 +124,7 @@ def jogos_do_dia(d, registro):
 
 
 def conferir(dia, registro):
+    historico = jogos_finalizados(dia)
     linhas = []
     for ev in placar(dia):
         comp = ev["competitions"][0]
@@ -136,14 +137,21 @@ def conferir(dia, registro):
         real = float(lado["home"]["score"]) + float(lado["away"]["score"])
 
         reg = registro[registro["game_id"] == game_id]
-        proj = float(reg.iloc[0]["projecao"]) if not reg.empty else None
+        if not reg.empty:
+            proj = float(reg.iloc[0]["projecao"])
+            origem = "registrada antes"
+            linha = reg.iloc[0]["linha"] or None
+        else:
+            proj = projecao_para(historico, casa, fora)
+            origem = "reconstruída"
+            odds = comp.get("odds") or [{}]
+            linha = odds[0].get("overUnder")
 
-        odds = comp.get("odds") or [{}]
-        linha = odds[0].get("overUnder")
-        if not reg.empty and reg.iloc[0]["linha"]:
-            linha = reg.iloc[0]["linha"]  # linha guardada antes do início
+        if proj is None:
+            continue
+
         lado_proj = lado_real = acertou = None
-        if linha not in (None, "") and proj is not None:
+        if linha not in (None, ""):
             linha = float(linha)
             if proj != linha and real != linha:
                 lado_proj = "Acima" if proj > linha else "Abaixo"
@@ -152,9 +160,10 @@ def conferir(dia, registro):
 
         linhas.append({
             "Jogo": f"{fora} @ {casa}",
-            "Projeção registrada": round(proj, 1) if proj is not None else "sem registro antes do início",
+            "Origem": origem,
+            "Projeção": round(proj, 1),
             "Real": real,
-            "Erro": round(proj - real, 1) if proj is not None else None,
+            "Erro": round(proj - real, 1),
             "Linha": linha if linha not in (None, "") else "-",
             "Projeção disse": lado_proj or "-",
             "Resultado": lado_real or "-",
@@ -182,19 +191,20 @@ with aba1:
             st.dataframe(pd.DataFrame(lista), hide_index=True, use_container_width=True)
 
 with aba2:
-    st.caption("Usa somente a projeção gravada antes do início de cada jogo.")
+    st.caption(
+        "Usa a projeção gravada antes do início. Quando não houver registro, "
+        "a projeção é reconstruída com os jogos anteriores, e aparece como tal."
+    )
     dia = st.date_input("Dia dos jogos", dt.date.today() - dt.timedelta(days=1))
     if st.button("Conferir"):
-        with st.spinner("Carregando..."):
+        with st.spinner("Calculando..."):
             linhas = conferir(dia, carregar_registro())
         if not linhas:
             st.info("Nenhum jogo finalizado nesse dia.")
         else:
             df = pd.DataFrame(linhas)
             st.dataframe(df, hide_index=True, use_container_width=True)
-            erros = pd.to_numeric(df["Erro"], errors="coerce").abs()
-            if erros.notna().any():
-                st.metric("Erro médio absoluto", f"{erros.mean():.1f} pts")
+            st.metric("Erro médio absoluto", f"{df['Erro'].abs().mean():.1f} pts")
             com_linha = df[df["Acertou"] != "-"]
             if len(com_linha):
                 acertos = (com_linha["Acertou"] == "Sim").sum()
