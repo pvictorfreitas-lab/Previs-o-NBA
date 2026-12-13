@@ -590,7 +590,6 @@ def jogos_futebol_do_dia(
         gravar_registro_futebol(registro)
     return linhas, registro
 
-
 def conferir_futebol(
     liga_nome,
     liga_slug,
@@ -611,4 +610,303 @@ def conferir_futebol(
     )
     linhas = []
 
-    for ev in even
+    for ev in eventos:
+        comp = ev["competitions"][0]
+        if not comp["status"]["type"]["completed"]:
+            continue
+        lado = {c["homeAway"]: c for c in comp["competitors"]}
+        casa = lado["home"]["team"]["abbreviation"]
+        fora = lado["away"]["team"]["abbreviation"]
+        game_id = str(ev["id"])
+
+        esc_c, cart_c = extrair_stats_futebol(lado["home"], peso_vermelho)
+        esc_f, cart_f = extrair_stats_futebol(lado["away"], peso_vermelho)
+        if esc_c is None or esc_f is None:
+            continue
+
+        real_esc = esc_c + esc_f
+        real_cart = (cart_c or 0.0) + (cart_f or 0.0)
+
+        reg = registro[registro["game_id"] == game_id]
+        if not reg.empty and reg.iloc[0]["proj_escanteios"]:
+            linha_reg = reg.iloc[0]
+            proj_esc = float(linha_reg["proj_escanteios"])
+            raw_cart = linha_reg["proj_cartoes"]
+            proj_cart = float(raw_cart) if raw_cart else None
+            origem = "registrada antes"
+        else:
+            proj_esc, proj_cart = projecao_futebol(historico, casa, fora)
+            origem = "reconstruída"
+
+        if proj_esc is None:
+            continue
+
+        sug_e, _ = sugerir_lado(proj_esc, linha_esc, margem_esc)
+        sug_c, _ = sugerir_lado(proj_cart, linha_cart, margem_cart)
+
+        if real_esc > linha_esc:
+            res_e = "OVER"
+        elif real_esc < linha_esc:
+            res_e = "UNDER"
+        else:
+            res_e = "Push"
+
+        if real_cart > linha_cart:
+            res_c = "OVER"
+        elif real_cart < linha_cart:
+            res_c = "UNDER"
+        else:
+            res_c = "Push"
+
+        if sug_e in ("OVER", "UNDER") and res_e != "Push":
+            acertou_e = "Sim" if sug_e == res_e else "Não"
+        else:
+            acertou_e = "-"
+
+        if sug_c in ("OVER", "UNDER") and res_c != "Push":
+            acertou_c = "Sim" if sug_c == res_c else "Não"
+        else:
+            acertou_c = "-"
+
+        linhas.append({
+            "Liga": liga_nome,
+            "Jogo": f"{casa} x {fora}",
+            "Origem": origem,
+            "Proj. Esc.": round(proj_esc, 1),
+            "Real Esc.": int(real_esc),
+            "Sug. Esc.": sug_e,
+            "Acerto Esc.": acertou_e,
+            "Proj. Cart.": (
+                round(proj_cart, 1) if proj_cart is not None else "-"
+            ),
+            "Real Cart.": int(real_cart),
+            "Sug. Cart.": sug_c,
+            "Acerto Cart.": acertou_c,
+        })
+    return linhas
+
+
+def filtrar_sugestoes_futebol(df):
+    """Mantém apenas linhas que tenham sugestão OVER ou UNDER em Escanteios ou Cartões."""
+    sinais = {"OVER", "UNDER"}
+    mask = df["Sug. Esc."].isin(sinais) | df["Sug. Cart."].isin(sinais)
+    return df[mask]
+
+
+# ==========================================
+# INTERFACE
+# ==========================================
+st.title("Previsões NBA & Futebol")
+modalidade = st.radio(
+    "Esporte", ["NBA", "Futebol (Escanteios e Cartões)"], horizontal=True
+)
+
+if modalidade == "NBA":
+    aba1, aba2 = st.tabs(["Hoje e próximos", "Conferir passados"])
+
+    with aba1:
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            st.caption(
+                "Horários em Brasília. Sugestões baseadas na projeção vs. linha."
+            )
+        with col2:
+            if st.button("Atualizar placar"):
+                placar_recente.clear()
+                st.rerun()
+
+        margem_aba1 = st.slider(
+            "Margem mínima de diferença para sugerir (pts)",
+            min_value=0.0,
+            max_value=15.0,
+            value=2.0,
+            step=0.5,
+            key="margem_aba1",
+        )
+
+        registro = carregar_registro()
+        hoje = dt.datetime.now(FUSO_BR).date()
+        for d in [hoje, hoje + dt.timedelta(days=1)]:
+            st.subheader(d.strftime("%d/%m/%Y"))
+            lista, registro = jogos_do_dia(d, registro, margem_minima=margem_aba1)
+            if not lista:
+                st.write("Sem jogos.")
+            else:
+                st.dataframe(
+                    pd.DataFrame(lista), hide_index=True, use_container_width=True
+                )
+
+    with aba2:
+        st.caption(
+            "Usa a projeção gravada antes do início. Quando não houver registro, "
+            "a projeção é reconstruída com os jogos anteriores."
+        )
+        margem_aba2 = st.slider(
+            "Margem mínima para avaliar sugestão (pts)",
+            min_value=0.0,
+            max_value=15.0,
+            value=2.0,
+            step=0.5,
+            key="margem_aba2",
+        )
+        hoje = dt.datetime.now(FUSO_BR).date()
+        dia = st.date_input("Dia dos jogos", hoje - dt.timedelta(days=1))
+        if st.button("Conferir"):
+            with st.spinner("Calculando..."):
+                linhas = conferir(
+                    dia, carregar_registro(), margem_minima=margem_aba2
+                )
+            if not linhas:
+                st.info("Nenhum jogo finalizado nesse dia.")
+            else:
+                df = pd.DataFrame(linhas)
+                st.dataframe(df, hide_index=True, use_container_width=True)
+                st.metric(
+                    "Erro médio absoluto", f"{df['Erro'].abs().mean():.1f} pts"
+                )
+
+                avaliados = df[df["Acertou"].isin(["Sim", "Não"])]
+                if len(avaliados):
+                    acertos = (avaliados["Acertou"] == "Sim").sum()
+                    taxa = (acertos / len(avaliados)) * 100
+                    st.metric(
+                        "Taxa de acerto (sugestões filtradas)",
+                        f"{acertos} de {len(avaliados)} ({taxa:.1f}%)",
+                    )
+
+else:
+    opcoes_ligas = ["Todos os campeonatos"] + list(LIGAS_FUTEBOL.keys())
+    col_l, col_b = st.columns([3, 1])
+    with col_l:
+        liga_selecionada = st.selectbox("Campeonato", opcoes_ligas)
+    with col_b:
+        st.write("")
+        if st.button("Atualizar placar", key="upd_fut"):
+            placar_fut_recente.clear()
+            st.rerun()
+
+    apenas_sinais = st.checkbox(
+        "Mostrar apenas jogos com sugestão OVER ou UNDER",
+        value=False,
+        key="apenas_sinais_fut",
+    )
+
+    ligas_alvo = (
+        list(LIGAS_FUTEBOL.items())
+        if liga_selecionada == "Todos os campeonatos"
+        else [(liga_selecionada, LIGAS_FUTEBOL[liga_selecionada])]
+    )
+
+    with st.expander(
+        "Linhas de referência (Escanteios e Cartões)", expanded=True
+    ):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            linha_esc = st.number_input("Linha Escanteios", 4.5, 16.5, 9.5, 0.5)
+            margem_esc = st.number_input("Margem Esc.", 0.0, 5.0, 1.0, 0.5)
+        with c2:
+            linha_cart = st.number_input("Linha Cartões", 1.5, 9.5, 4.5, 0.5)
+            margem_cart = st.number_input("Margem Cart.", 0.0, 3.0, 0.5, 0.5)
+        with c3:
+            peso_vermelho = st.selectbox(
+                "Peso Cartão Vermelho", [2.0, 1.0], index=0
+            )
+
+    aba_f1, aba_f2 = st.tabs(["Hoje e próximos", "Conferir passados"])
+
+    with aba_f1:
+        st.caption(
+            "Projeção cruza desempenho em casa vs. fora (conquistados e "
+            "cedidos nos últimos jogos)."
+        )
+        registro_fut = carregar_registro_futebol()
+        hoje = dt.datetime.now(FUSO_BR).date()
+        for d in [hoje, hoje + dt.timedelta(days=1)]:
+            st.subheader(d.strftime("%d/%m/%Y"))
+            lista_dia = []
+            with st.spinner("Buscando estatísticas..."):
+                for nome_l, slug_l in ligas_alvo:
+                    itens, registro_fut = jogos_futebol_do_dia(
+                        nome_l,
+                        slug_l,
+                        d,
+                        registro_fut,
+                        linha_esc=linha_esc,
+                        linha_cart=linha_cart,
+                        margem_esc=margem_esc,
+                        margem_cart=margem_cart,
+                        peso_vermelho=peso_vermelho,
+                    )
+                    lista_dia.extend(itens)
+
+            if not lista_dia:
+                st.write("Sem jogos.")
+            else:
+                df_dia = pd.DataFrame(lista_dia).sort_values(
+                    by=["Horário", "Liga"]
+                )
+                if apenas_sinais:
+                    df_dia = filtrar_sugestoes_futebol(df_dia)
+                if df_dia.empty:
+                    st.write(
+                        "Nenhum jogo com sugestão OVER ou UNDER neste dia."
+                    )
+                else:
+                    st.dataframe(
+                        df_dia, hide_index=True, use_container_width=True
+                    )
+
+    with aba_f2:
+        hoje = dt.datetime.now(FUSO_BR).date()
+        dia_f = st.date_input(
+            "Dia dos jogos", hoje - dt.timedelta(days=1), key="dia_fut"
+        )
+        if st.button("Conferir", key="conf_fut"):
+            lista_conf = []
+            with st.spinner("Calculando..."):
+                reg_atual = carregar_registro_futebol()
+                for nome_l, slug_l in ligas_alvo:
+                    itens = conferir_futebol(
+                        nome_l,
+                        slug_l,
+                        dia_f,
+                        reg_atual,
+                        linha_esc=linha_esc,
+                        linha_cart=linha_cart,
+                        margem_esc=margem_esc,
+                        margem_cart=margem_cart,
+                        peso_vermelho=peso_vermelho,
+                    )
+                    lista_conf.extend(itens)
+
+            if not lista_conf:
+                st.info("Nenhum jogo finalizado com estatísticas nesse dia.")
+            else:
+                df = pd.DataFrame(lista_conf)
+                if apenas_sinais:
+                    df = filtrar_sugestoes_futebol(df)
+                if df.empty:
+                    st.info(
+                        "Nenhum jogo com sugestão OVER ou UNDER nesse dia."
+                    )
+                else:
+                    st.dataframe(df, hide_index=True, use_container_width=True)
+
+                    m1, m2 = st.columns(2)
+                    av_esc = df[df["Acerto Esc."].isin(["Sim", "Não"])]
+                    if len(av_esc):
+                        ac_e = (av_esc["Acerto Esc."] == "Sim").sum()
+                        pct_e = (ac_e / len(av_esc)) * 100
+                        m1.metric(
+                            "Acerto Escanteios",
+                            f"{ac_e}/{len(av_esc)} ({pct_e:.1f}%)",
+                        )
+
+                    av_cart = df[df["Acerto Cart."].isin(["Sim", "Não"])]
+                    if len(av_cart):
+                        ac_c = (av_cart["Acerto Cart."] == "Sim").sum()
+                        pct_c = (ac_c / len(av_cart)) * 100
+                        m2.metric(
+                            "Acerto Cartões",
+                            f"{ac_c}/{len(av_cart)} ({pct_c:.1f}%)",
+                        )
